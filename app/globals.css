@@ -80,6 +80,13 @@
   --sidebar-accent-foreground: oklch(0.216 0.006 56.043);
   --sidebar-border: oklch(0.923 0.003 48.717);
   --sidebar-ring: oklch(0.709 0.01 56.259);
+
+  /* 全局设置（由 SettingsProvider 动态注入） */
+  --app-font-size: 14px;
+  --app-font-scale: 1;
+  --app-bg: none;
+  --app-bg-opacity: 0.55;
+  --app-bg-blur: 6px;
 }
 
 .dark {
@@ -116,6 +123,77 @@
   --sidebar-ring: oklch(0.553 0.013 58.071);
 }
 
+/* ============================================================
+   字体大小：仅缩放文字，不改变组件与布局
+   —— body 的 font-size 由 JS 直接设置（style.fontSize）
+   —— 其他文本类通过 --app-font-scale 派生
+   ============================================================ */
+body {
+  position: relative;
+  isolation: isolate;
+  background-color: var(--background);
+  transition: background-color 0.3s ease;
+  /* 基准字号由 JS 动态写入 style.fontSize */
+}
+
+/* 标题：按比例缩放 */
+h1 { font-size: calc(2rem * var(--app-font-scale)); }
+h2 { font-size: calc(1.5rem * var(--app-font-scale)); }
+h3 { font-size: calc(1.25rem * var(--app-font-scale)); }
+h4 { font-size: calc(1.125rem * var(--app-font-scale)); }
+
+/* Tailwind text-* 类 —— 通过 CSS 变量派生，确保跟随字体缩放 */
+.text-xs    { font-size: calc(0.75rem * var(--app-font-scale)) !important; }
+.text-sm    { font-size: calc(0.875rem * var(--app-font-scale)) !important; }
+.text-base  { font-size: calc(1rem * var(--app-font-scale)) !important; }
+.text-lg    { font-size: calc(1.125rem * var(--app-font-scale)) !important; }
+.text-xl    { font-size: calc(1.25rem * var(--app-font-scale)) !important; }
+.text-2xl   { font-size: calc(1.5rem * var(--app-font-scale)) !important; }
+.text-3xl   { font-size: calc(1.875rem * var(--app-font-scale)) !important; }
+.text-4xl   { font-size: calc(2.25rem * var(--app-font-scale)) !important; }
+
+/* ============================================================
+   背景图片：通过 body::before 渲染在最底层
+   — 当有背景图片时，body 背景变透明以让图片可见
+   ============================================================ */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background-image: var(--app-bg);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  filter: blur(var(--app-bg-blur));
+  opacity: var(--app-bg-opacity);
+  pointer-events: none;
+  transition: opacity 0.25s ease, filter 0.25s ease, background-image 0.25s ease;
+}
+
+/* 有背景图片时 —— body 变透明让图片透出，卡片、侧栏使用半透明 */
+body[data-app-bg="active"] {
+  background-color: transparent;
+}
+body[data-app-bg="active"] [data-slot="card"] {
+  background-color: color-mix(in oklch, var(--card) 78%, transparent);
+  backdrop-filter: blur(8px) saturate(140%);
+  -webkit-backdrop-filter: blur(8px) saturate(140%);
+  clip-path: inset(0 round 1rem);
+  -webkit-clip-path: inset(0 round 1rem);
+}
+body[data-app-bg="active"] aside[data-app-sidebar] {
+  background-color: color-mix(in oklch, var(--sidebar) 75%, transparent);
+  backdrop-filter: blur(8px) saturate(140%);
+  -webkit-backdrop-filter: blur(8px) saturate(140%);
+}
+body[data-app-bg="active"] [data-settings-content] + * [data-slot="card"] {
+  backdrop-filter: blur(8px) saturate(140%);
+  -webkit-backdrop-filter: blur(8px) saturate(140%);
+  clip-path: inset(0 round 1rem);
+  -webkit-clip-path: inset(0 round 1rem);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -125,29 +203,31 @@
   }
 }
 
-/* Tauri Custom Titlebar Drag Region */
+/* ============================================================
+   Tauri Custom Titlebar Drag Region
+   ============================================================ */
 *[data-tauri-drag-region] {
   app-region: drag;
   -webkit-app-region: drag;
 }
 
-/* Elements that should not be draggable (buttons, inputs, etc) */
 .no-drag,
 .no-drag * {
   app-region: no-drag !important;
   -webkit-app-region: no-drag !important;
 }
 
-/* Prevent text selection in title bar */
 *[data-tauri-drag-region] {
   user-select: none;
   -webkit-user-select: none;
 }
 
-/* Custom scrollbar for the app */
+/* ============================================================
+   自定义滚动条
+   ============================================================ */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 0.5rem;
+  height: 0.5rem;
 }
 
 ::-webkit-scrollbar-track {
@@ -156,9 +236,74 @@
 
 ::-webkit-scrollbar-thumb {
   background: color-mix(in oklch, var(--muted-foreground) 30%, transparent);
-  border-radius: 4px;
+  border-radius: 0.25rem;
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: color-mix(in oklch, var(--muted-foreground) 50%, transparent);
+}
+
+/* No scrollbar utility */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* ============================================================
+   滑块 range 样式补充（与主题色 accent-primary 一致）
+   ============================================================ */
+input[type="range"].accent-primary {
+  accent-color: var(--primary);
+}
+input[type="range"]:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ============================================================
+   侧栏路由切换：等主内容真实更新后再做一次交叉淡入淡出
+   ============================================================ */
+:root {
+  view-transition-name: none;
+}
+
+::view-transition,
+::view-transition-group(page-content),
+::view-transition-image-pair(page-content),
+::view-transition-old(page-content),
+::view-transition-new(page-content) {
+  pointer-events: none;
+}
+
+::view-transition-group(page-content) {
+  animation-duration: 0.24s;
+}
+
+::view-transition-old(page-content) {
+  animation: page-content-fade-out 0.24s ease-out both;
+}
+
+::view-transition-new(page-content) {
+  animation: page-content-fade-in 0.24s ease-out both;
+}
+
+@keyframes page-content-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes page-content-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(page-content),
+  ::view-transition-old(page-content),
+  ::view-transition-new(page-content) {
+    animation-duration: 0.01ms;
+  }
 }

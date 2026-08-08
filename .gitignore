@@ -39,3 +39,37 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+output.log
+/.claude
+
+# RTLauncher runtime data
+/RTL/
+/src-tauri/bridge/
+/src-tauri/RTL/
+/src-tauri/instance/
+
+
+# Tauri signing keys (NEVER commit these!)
+signing-keys/
+*.key
+no-password-key.txt
+no-password-key.txt.pub
+/.omc
+/.worktrees/
+/src-tauri/RTL
+gen_latest_json.js
+
+# AI Agents
+/.devin
+/.agents
+/.codex
+
+# Local IDE
+/.idea/
+/.npm-cache/
+/.pnpm-store/
+/.dev-server*.log
+/.tauri-dev.log
+/.tauri-codex-dev.json
+/.tauri-start.ps1
+/downloads/

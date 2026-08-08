@@ -29,19 +29,22 @@ jobs:
             name: 'Linux'
             artifact_name: 'linux'
           - platform: 'windows-latest'
-            args: ''
+            args: '--no-bundle'
             name: 'Windows'
             artifact_name: 'windows'
 
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@v6
         with:
-          node-version: lts/*
+          version: 10
 
-      - run: corepack enable
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: 'pnpm'
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -54,18 +57,75 @@ jobs:
 
       - run: pnpm install
 
-      - uses: tauri-apps/tauri-action@v0
+      - uses: tauri-apps/tauri-action@v1
         id: tauri-build
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           args: ${{ matrix.args }}
 
-      - name: Upload entire target folder
-        uses: actions/upload-artifact@v4
+      - name: Sign Windows Executable
+        if: matrix.platform == 'windows-latest'
+        env:
+          CERT_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:CERT_BASE64) {
+            Write-Host "[WARN] WINDOWS_CERTIFICATE_BASE64 secret not set, skipping signature"
+            exit 0
+          }
+          $certBytes = [Convert]::FromBase64String($env:CERT_BASE64)
+          $certPath = Join-Path $env:RUNNER_TEMP "signing-cert.pfx"
+          [System.IO.File]::WriteAllBytes($certPath, $certBytes)
+          $signArgs = @(
+            "sign",
+            "/fd", "SHA256",
+            "/f", $certPath,
+            "/tr", "http://timestamp.digicert.com",
+            "/td", "SHA256",
+            "src-tauri/target/release/rtlauncher.exe"
+          )
+          if ($env:CERT_PASSWORD) {
+            $signArgs = @("sign", "/fd", "SHA256", "/f", $certPath, "/p", $env:CERT_PASSWORD, "/tr", "http://timestamp.digicert.com", "/td", "SHA256", "src-tauri/target/release/rtlauncher.exe")
+          }
+          & signtool $signArgs
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "[ERROR] Signing failed with exit code $LASTEXITCODE"
+            exit 1
+          }
+          Write-Host "[OK] rtlauncher.exe signed successfully"
+          Remove-Item $certPath -ErrorAction SilentlyContinue
+
+      - name: Upload macOS bundles
+        if: matrix.platform == 'macos-latest'
+        uses: actions/upload-artifact@v7
         with:
-          name: tauri-app-${{ matrix.artifact_name }}-target
-          path: src-tauri/target/
+          name: tauri-app-${{ matrix.artifact_name }}
+          path: |
+            src-tauri/target/*/release/bundle/**/*.dmg
+            src-tauri/target/*/release/bundle/**/*.app
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload Linux bundles
+        if: matrix.platform == 'ubuntu-22.04'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tauri-app-${{ matrix.artifact_name }}
+          path: |
+            src-tauri/target/release/bundle/**/*.AppImage
+            src-tauri/target/release/bundle/**/*.deb
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload Windows bundles
+        if: matrix.platform == 'windows-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tauri-app-${{ matrix.artifact_name }}
+          path: |
+            src-tauri/target/release/rtlauncher.exe
           if-no-files-found: warn
           retention-days: 7
 
@@ -74,13 +134,18 @@ jobs:
 
   report-status:
     needs: test-tauri
-    if: always() && (github.event.action == 'opened' || (github.event.action == 'labeled' && github.event.label.name == '需要 Action 构建'))
+    # Fork PRs receive a read-only GITHUB_TOKEN, so they cannot post comments.
+    if: >-
+      always() &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.action == 'opened' ||
+      (github.event.action == 'labeled' && github.event.label.name == '需要 Action 构建'))
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
     steps:
       - name: Report build status
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const runUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
@@ -102,7 +167,7 @@ jobs:
       - name: Remove build label
         if: always() && github.event.action == 'labeled' && github.event.label.name == '需要 Action 构建'
         continue-on-error: true
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             try {

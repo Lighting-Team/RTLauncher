@@ -1,76 +1,200 @@
 "use client"
 
-// 导航图标
 import {
   Home,
   Download,
+  Rocket,
   Wrench,
   Settings,
+  Globe,
+  Gamepad2,
 } from "lucide-react"
+import Link from "next/link"
+import { usePathname, useRouter } from "next/navigation"
+import { motion } from "framer-motion"
 import { cn } from "@/lib/utils"
-import { Button } from "@/components/ui/button"
-import {
-  Avatar,
-  AvatarFallback,
-  AvatarImage,
-} from "@/components/ui/avatar"
+import { buttonVariants } from "@/components/ui/button"
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { useUIConfigContext } from "@/components/ui-config/ui-config-provider"
+import { useI18n, type TranslationKey } from "@/components/i18n/use-i18n"
 
 interface SidebarProps {
   className?: string
 }
 
 interface NavItem {
+  id: string
   icon: React.ReactNode
   label: string
-  href?: string
+  href: string
   isAvatar?: boolean
 }
 
-// 顶部导航项
-const topNavItems: NavItem[] = [
-  { icon: <Home className="size-4" />, label: "首页", href: "/" },
-  { icon: <Download className="size-4" />, label: "下载", href: "/downloads" },
-  { icon: <Wrench className="size-4" />, label: "工具", href: "/tools" },
+let activeNavigation: {
+  transition: ViewTransition
+  controller: AbortController
+} | null = null
+
+function waitForPageContent(
+  main: HTMLElement,
+  previousText: string,
+  signal: AbortSignal
+) {
+  return new Promise<void>((resolve) => {
+    let settled = false
+    let settleTimer: number | undefined
+
+    const finish = () => {
+      if (settled) return
+      settled = true
+      observer.disconnect()
+      window.clearTimeout(timeoutTimer)
+      window.clearTimeout(settleTimer)
+      signal.removeEventListener("abort", finish)
+      resolve()
+    }
+
+    const observer = new MutationObserver(() => {
+      if (main.innerText === previousText) return
+      if (settleTimer !== undefined) return
+
+      // 首批新内容出现后稍等几帧即开始交叉淡入，不再等待后续列表更新。
+      settleTimer = window.setTimeout(finish, 60)
+    })
+
+    observer.observe(main, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    })
+
+    const timeoutTimer = window.setTimeout(finish, 700)
+
+    if (signal.aborted) {
+      finish()
+      return
+    }
+
+    signal.addEventListener("abort", finish, { once: true })
+  })
+}
+
+const NAV_ITEM_BASE: Omit<NavItem, "label">[] = [
+  { id: "home", icon: <Home className="size-4" />, href: "/" },
+  { id: "game-settings", icon: <Gamepad2 className="size-4" />, href: "/game-settings" },
+  { id: "launch", icon: <Rocket className="size-4" />, href: "/launch" },
+  { id: "download", icon: <Download className="size-4" />, href: "/download" },
+  { id: "multiplayer", icon: <Globe className="size-4" />, href: "/multiplayer" },
+  { id: "tools", icon: <Wrench className="size-4" />, href: "/tools" },
+  { id: "settings", icon: <Settings className="size-4" />, href: "/settings" },
 ]
 
-// 底部导航项
-const bottomNavItems: NavItem[] = [
-  { icon: <Settings className="size-4" />, label: "设置", href: "/settings" },
-  {
-    icon: (
-      <Avatar size="sm">
-        <AvatarImage src="https://github.com/shadcn.png" alt="User" />
-        <AvatarFallback>U</AvatarFallback>
-      </Avatar>
-    ),
-    label: "个人",
-    href: "/profile",
-    isAvatar: true,
-  },
-]
+const NAV_LABELS: Record<string, TranslationKey> = {
+  home: "sidebar.home",
+  "game-settings": "sidebar.gameSettings",
+  launch: "sidebar.launch",
+  download: "sidebar.downloads",
+  multiplayer: "sidebar.multiplayer",
+  tools: "sidebar.tools",
+  settings: "sidebar.settings",
+}
 
-// 导航按钮
-function NavButton({ item }: { item: NavItem }) {
+function NavButton({ item, isActive, isExactActive }: { item: NavItem; isActive: boolean; isExactActive: boolean }) {
+  const router = useRouter()
+
+  const handleNavigation = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return
+    }
+
+    if (isExactActive) {
+      event.preventDefault()
+      return
+    }
+
+    const startViewTransition = document.startViewTransition?.bind(document)
+    if (!startViewTransition) return
+
+    const main = document.querySelector<HTMLElement>("main")
+    if (!main) return
+
+    event.preventDefault()
+    const previousText = main.innerText
+
+    activeNavigation?.controller.abort()
+    activeNavigation?.transition.skipTransition()
+
+    const controller = new AbortController()
+    const transition = startViewTransition(async () => {
+      const contentReady = waitForPageContent(
+        main,
+        previousText,
+        controller.signal
+      )
+      router.push(item.href)
+      await contentReady
+    })
+
+    const navigation = { transition, controller }
+    activeNavigation = navigation
+
+    void transition.finished
+      .catch(() => undefined)
+      .finally(() => {
+        if (activeNavigation === navigation) activeNavigation = null
+      })
+  }
+
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        {item.isAvatar ? (
-          <button
-            type="button"
-            className="flex size-9 items-center justify-center rounded-4xl"
-          >
-            {item.icon}
-          </button>
-        ) : (
-          <Button variant="ghost" size="icon">
-            {item.icon}
-          </Button>
-        )}
+        <Link
+          href={item.href}
+          onClick={handleNavigation}
+          suppressHydrationWarning
+          aria-label={item.label}
+          aria-current={isActive ? "page" : undefined}
+          className={cn(
+            item.isAvatar
+              ? "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              : buttonVariants({ variant: "ghost", size: "icon" }),
+            "relative overflow-hidden touch-manipulation",
+            !item.isAvatar && isActive && "text-accent-foreground"
+          )}
+        >
+          {item.isAvatar ? (
+            <span
+              className={cn(
+                "flex size-9 items-center justify-center rounded-4xl transition-colors duration-200",
+                isActive && "ring-2 ring-primary ring-offset-2 ring-offset-sidebar"
+              )}
+            >
+              {item.icon}
+            </span>
+          ) : (
+            <>
+              {isActive && (
+                <motion.span
+                  layoutId="active-nav-indicator"
+                  className="absolute inset-0 rounded-md bg-accent"
+                  transition={{ type: "spring", stiffness: 380, damping: 30 }}
+                />
+              )}
+              <span className="relative z-10">{item.icon}</span>
+            </>
+          )}
+        </Link>
       </TooltipTrigger>
       <TooltipContent side="right">
         <p>{item.label}</p>
@@ -79,24 +203,56 @@ function NavButton({ item }: { item: NavItem }) {
   )
 }
 
-// 左侧边栏
+function isNavItemActive(pathname: string, href: string) {
+  if (href === "/") return pathname === "/"
+  return pathname === href || pathname.startsWith(`${href}/`)
+}
+
+function isNavItemExactActive(pathname: string, href: string) {
+  return pathname === href
+}
+
 export function Sidebar({ className }: SidebarProps) {
+  const pathname = usePathname()
+  const { config, configLoaded } = useUIConfigContext()
+  const { t } = useI18n()
+  const allNavItems = NAV_ITEM_BASE.map((item) => ({
+    ...item,
+    label: NAV_LABELS[item.id] ? t(NAV_LABELS[item.id]) : item.id,
+  }))
+
+  const isActive = (href: string) => isNavItemActive(pathname, href)
+  const isExactActive = (href: string) => isNavItemExactActive(pathname, href)
+
+  // 根据配置过滤可见的导航项
+  const visibleNavItems = configLoaded
+    ? allNavItems.filter(item => {
+        const tabConfig = config.sidebarTabs.find(tab => tab.id === item.id);
+        return tabConfig ? tabConfig.visible : true;
+      })
+    : allNavItems;
+
+  // 分离顶部和底部导航项
+  const topNavItems = visibleNavItems.filter(item => item.id !== "settings");
+  const bottomNavItems = visibleNavItems.filter(item => item.id === "settings");
+
   return (
     <aside
+      data-app-sidebar
       className={cn(
         "flex h-full w-14 flex-col border-r border-border bg-sidebar",
         className
       )}
     >
       <nav className="flex flex-1 flex-col items-center gap-2 p-2">
-        {topNavItems.map((item, index) => (
-          <NavButton key={index} item={item} />
+        {topNavItems.map((item) => (
+          <NavButton key={item.href} item={item} isActive={isActive(item.href)} isExactActive={isExactActive(item.href)} />
         ))}
       </nav>
 
       <div className="flex flex-col items-center gap-2 border-t border-border p-2">
-        {bottomNavItems.map((item, index) => (
-          <NavButton key={index} item={item} />
+        {bottomNavItems.map((item) => (
+          <NavButton key={item.href} item={item} isActive={isActive(item.href)} isExactActive={isExactActive(item.href)} />
         ))}
       </div>
     </aside>
